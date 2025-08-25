@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>FlyToHere – Buscar vuelos de llegada</title>
+  <style>
+    :root { --bg:#0f172a; --card:#111827; --muted:#9ca3af; --text:#e5e7eb; --accent:#22c55e; }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, Segoe UI, Roboto, Inter, sans-serif; }
+    body { margin:0; background:linear-gradient(180deg,#0b1022,#0f172a 40%,#0b1022); color:var(--text); min-height:100vh; display:grid; place-items:center; }
+    .wrap { width:100%; max-width:720px; padding:32px 20px; }
+    .card { background:rgba(17,24,39,.75); backdrop-filter: blur(8px); border:1px solid rgba(255,255,255,.06);
+            border-radius:14px; padding:28px; box-shadow:0 10px 30px rgba(0,0,0,.35); }
+    h1 { margin:0 0 6px; font-size:28px; letter-spacing:.3px; }
+    p.sub { margin:0 0 24px; color:var(--muted); }
+    form { display:grid; gap:16px; }
+    label { font-size:13px; color:#cbd5e1; display:block; margin:0 0 8px; }
+    input, button, select { width:100%; padding:12px 14px; border-radius:10px; border:1px solid rgba(255,255,255,.10); background:#0b1220; color:var(--text); }
+    input::placeholder { color:#6b7280; }
+    .row { display:grid; grid-template-columns: 1fr 1fr; gap:16px; }
+    button { background:var(--accent); color:#052e16; font-weight:700; border:none; cursor:pointer; transition:transform .06s ease, filter .15s ease; }
+    button:hover { filter:brightness(1.04); transform:translateY(-1px); }
+    .msg { margin-top:14px; font-size:14px; display:none; }
+    .ok { color:#86efac; }
+    .err { color:#fda4af; }
+    .foot { margin-top:10px; color:#94a3b8; font-size:12px; }
+    .brand { color:#a5b4fc }
+    @media (max-width:640px){ .row{grid-template-columns:1fr;} }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <h1>Buscar vuelos de llegada</h1>
+      <p class="sub">Introduce el <strong>Destino IATA</strong> y la <strong>Fecha de llegada</strong>. Enviaremos tu consulta a Make y la guardaremos en Airtable.</p>
+
+      <form id="qForm">
+        <div class="row">
+          <div>
+            <label for="dest">Destino IATA</label>
+            <input id="dest" name="dest" maxlength="3" placeholder="BIO, MAD, BCN…" autocomplete="off" required />
+          </div>
+          <div>
+            <label for="date">Fecha de llegada</label>
+            <input id="date" name="date" type="date" required />
+          </div>
+        </div>
+        <button type="submit" id="btn">Enviar consulta</button>
+        <div class="msg ok" id="ok">¡Consulta enviada! Revisa Airtable → <em>queries</em>.</div>
+        <div class="msg err" id="err">No se pudo enviar. Comprueba la conexión o la URL del webhook.</div>
+      </form>
+
+      <p class="foot">Funciona con <span class="brand">Make</span> → Airtable. Mantén las etiquetas <em>“Destino IATA”</em> y <em>“Fecha de llegada”</em> para que el escenario reconozca los campos.</p>
+    </div>
+  </div>
+
+  <script>
+    // ⚠️ Pega aquí tu URL del Webhook de Make:
+    const MAKE_WEBHOOK_URL = "https://hook.eu2.make.com/oql2fisjkolqcz6wmf1dbngdnxbjxrvo";
+
+    // Formateo a YYYY-MM-DD (por si el date input devuelve otro formato en tu navegador/región)
+    const toYYYYMMDD = (d) => {
+      try {
+        const dt = new Date(d);
+        const y = dt.getUTCFullYear();
+        const m = String(dt.getUTCMonth() + 1).padStart(2, "0");
+        const day = String(dt.getUTCDate()).padStart(2, "0");
+        return `${y}-${m}-${day}`;
+      } catch { return d; }
+    };
+
+    const form = document.getElementById("qForm");
+    const btn  = document.getElementById("btn");
+    const ok   = document.getElementById("ok");
+    const err  = document.getElementById("err");
+
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      ok.style.display = "none";
+      err.style.display = "none";
+
+      const destRaw = document.getElementById("dest").value.trim().toUpperCase();
+      const dateRaw = document.getElementById("date").value.trim();
+
+      // validaciones simples
+      if (!/^[A-Z]{3}$/.test(destRaw)) {
+        err.textContent = "El IATA debe tener 3 letras (ej. BIO).";
+        err.style.display = "block";
+        return;
+      }
+      if (!dateRaw) {
+        err.textContent = "Selecciona la fecha de llegada.";
+        err.style.display = "block";
+        return;
+      }
+
+      btn.disabled = true; btn.textContent = "Enviando…";
+
+      // Payload con el MISMO esquema que espera tu escenario (fields con label/value)
+      const payload = {
+        eventType: "FORM_RESPONSE",
+        data: {
+          formName: "Buscar vuelos de llegada (web)",
+          createdAt: new Date().toISOString(),
+          fields: [
+            { key: "dest_iata",   label: "Destino IATA",   type: "INPUT_TEXT", value: destRaw },
+            { key: "arrival_date",label: "Fecha de llegada", type: "INPUT_DATE", value: toYYYYMMDD(dateRaw) }
+          ]
+        }
+      };
+
+      try {
+        const res = await fetch(MAKE_WEBHOOK_URL, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload)
+        });
+
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        ok.style.display = "block";
+        form.reset();
+      } catch (e) {
+        err.textContent = "No se pudo enviar. Revisa la URL del Webhook en Make.";
+        err.style.display = "block";
+        console.error(e);
+      } finally {
+        btn.disabled = false; btn.textContent = "Enviar consulta";
+      }
+    });
+  </script>
+</body>
+</html>
